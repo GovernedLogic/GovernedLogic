@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Atomic Calculator</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #fff;
+      color: #111;
+      font: 16px/1.4 sans-serif;
+    }
+    main {
+      max-width: 840px;
+      margin: 16px auto;
+      padding: 0 16px 24px;
+    }
+    h1 {
+      font-size: 22px;
+      font-weight: 600;
+      margin: 0 0 12px;
+    }
+    canvas {
+      display: block;
+      width: 800px;
+      max-width: 100%;
+      height: auto;
+      border: 1px solid #222;
+      background: #fff;
+      cursor: crosshair;
+    }
+    .controls {
+      margin: 12px 0;
+    }
+    button {
+      font: inherit;
+      margin: 0 8px 0 0;
+      padding: 4px 12px;
+    }
+    #readout {
+      font-size: 28px;
+      min-height: 1.2em;
+      margin: 12px 0 0;
+    }
+    #count-label, #chain, #help {
+      margin: 4px 0;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Atomic Calculator</h1>
+    <canvas id="canvas" width="800" height="500" aria-label="Atom canvas"></canvas>
+    <div class="controls">
+      <button type="button" id="plus">Plus</button>
+      <button type="button" id="minus">Minus</button>
+      <button type="button" id="reset">Reset</button>
+    </div>
+    <p id="readout" aria-live="polite"></p>
+    <p id="count-label">atoms on screen</p>
+    <p id="chain"></p>
+    <p id="help">Click empty canvas space to add an atom. Click an atom to remove it.</p>
+  </main>
+  <script>
+    (function () {
+      var canvas = document.getElementById("canvas");
+      var ctx = canvas.getContext("2d", { willReadFrequently: true });
+      var readout = document.getElementById("readout");
+      var chain = document.getElementById("chain");
+      var atoms = [];
+      var nextSerial = 1;
+      var radius = 18;
+      var width = canvas.width;
+      var height = canvas.height;
+      var background = { r: 255, g: 255, b: 255 };
+      var grid = { r: 220, g: 220, b: 220 };
+
+      function serialToId(serial) {
+        var n = serial;
+        var id = "";
+        while (n > 0) {
+          n -= 1;
+          id = String.fromCharCode(65 + (n % 26)) + id;
+          n = Math.floor(n / 26);
+        }
+        return id;
+      }
+
+      function colorForSerial(serial) {
+        var hue = (serial * 47) % 360;
+        return "hsl(" + hue + ", 72%, 46%)";
+      }
+
+      function makeAtom(x, y, vx, vy) {
+        var serial = nextSerial;
+        nextSerial += 1;
+        return {
+          id: serialToId(serial),
+          serial: serial,
+          x: x,
+          y: y,
+          vx: vx,
+          vy: vy,
+          r: radius,
+          color: colorForSerial(serial)
+        };
+      }
+
+      function restoreCan() {
+        atoms = [];
+        nextSerial = 1;
+        var cx = width / 2;
+        var cy = height / 2;
+        atoms.push(makeAtom(cx, cy, 12, -8));
+        var ring = 92;
+        var i;
+        for (i = 0; i < 12; i += 1) {
+          var angle = (Math.PI * 2 * i) / 12;
+          var x = cx + Math.cos(angle) * ring;
+          var y = cy + Math.sin(angle) * ring;
+          var speed = 46;
+          atoms.push(makeAtom(x, y, -Math.sin(angle) * speed, Math.cos(angle) * speed));
+        }
+      }
+
+      function hitsAtom(atom, x, y) {
+        var dx = x - atom.x;
+        var dy = y - atom.y;
+        return dx * dx + dy * dy <= atom.r * atom.r;
+      }
+
+      function atomAt(x, y) {
+        var i;
+        for (i = atoms.length - 1; i >= 0; i -= 1) {
+          if (hitsAtom(atoms[i], x, y)) return atoms[i];
+        }
+        return null;
+      }
+
+      function removeAtom(target) {
+        atoms = atoms.filter(function (atom) { return atom !== target; });
+      }
+
+      function occupied(x, y) {
+        var i;
+        for (i = 0; i < atoms.length; i += 1) {
+          var dx = x - atoms[i].x;
+          var dy = y - atoms[i].y;
+          var min = radius + atoms[i].r + 2;
+          if (dx * dx + dy * dy < min * min) return true;
+        }
+        return false;
+      }
+
+      function clampSpawn(x, y) {
+        return {
+          x: Math.min(width - radius, Math.max(radius, x)),
+          y: Math.min(height - radius, Math.max(radius, y))
+        };
+      }
+
+      function findOpenSpot(preferX, preferY) {
+        var start = clampSpawn(preferX, preferY);
+        if (!occupied(start.x, start.y)) return start;
+        var step = 8;
+        var ring;
+        for (ring = 1; ring < 40; ring += 1) {
+          var dist = ring * step;
+          var k;
+          for (k = 0; k < 16; k += 1) {
+            var angle = (Math.PI * 2 * k) / 16;
+            var spot = clampSpawn(start.x + Math.cos(angle) * dist, start.y + Math.sin(angle) * dist);
+            if (!occupied(spot.x, spot.y)) return spot;
+          }
+        }
+        return start;
+      }
+
+      function addAtomAt(x, y) {
+        var spot = findOpenSpot(x, y);
+        atoms.push(makeAtom(spot.x, spot.y, 28, -22));
+      }
+
+      function removeOneAtom() {
+        if (!atoms.length) return;
+        atoms.pop();
+      }
+
+      function drawGrid() {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, width, height);
+        ctx.strokeStyle = "#dcdcdc";
+        ctx.lineWidth = 1;
+        var x;
+        var y;
+        for (x = 0; x <= width; x += 40) {
+          ctx.beginPath();
+          ctx.moveTo(x + 0.5, 0);
+          ctx.lineTo(x + 0.5, height);
+          ctx.stroke();
+        }
+        for (y = 0; y <= height; y += 40) {
+          ctx.beginPath();
+          ctx.moveTo(0, y + 0.5);
+          ctx.lineTo(width, y + 0.5);
+          ctx.stroke();
+        }
+      }
+
+      function drawAtom(atom) {
+        ctx.beginPath();
+        ctx.arc(atom.x, atom.y, atom.r, 0, Math.PI * 2);
+        ctx.fillStyle = atom.color;
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "#222222";
+        ctx.stroke();
+        ctx.fillStyle = "#111111";
+        ctx.font = "12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(atom.id, atom.x, atom.y + 0.5);
+      }
+
+      function drawAtoms() {
+        var i;
+        for (i = 0; i < atoms.length; i += 1) drawAtom(atoms[i]);
+      }
+
+      function isNearGray(r, g, b) {
+        var max = Math.max(r, g, b);
+        var min = Math.min(r, g, b);
+        return max - min < 18;
+      }
+
+      function isBackgroundOrGrid(r, g, b) {
+        if (!isNearGray(r, g, b)) return false;
+        var lum = (r + g + b) / 3;
+        return lum >= 200;
+      }
+
+      function isInk(r, g, b) {
+        return isNearGray(r, g, b) && (r + g + b) / 3 <= 70;
+      }
+
+      function colorDistance(a, b) {
+        var dr = a.r - b.r;
+        var dg = a.g - b.g;
+        var db = a.b - b.b;
+        return dr * dr + dg * dg + db * db;
+      }
+
+      function countDrawnAtomsByEye() {
+        var image = ctx.getImageData(0, 0, width, height);
+        var data = image.data;
+        var visited = new Uint8Array(width * height);
+        var stack = [];
+        var found = 0;
+        var px;
+        var py;
+        var index;
+        var offset;
+        var seed;
+        var cx;
+        var cy;
+        var ni;
+        var nx;
+        var ny;
+        var nr;
+        var ng;
+        var nb;
+
+        for (py = 0; py < height; py += 1) {
+          for (px = 0; px < width; px += 1) {
+            index = py * width + px;
+            if (visited[index]) continue;
+            offset = index * 4;
+            nr = data[offset];
+            ng = data[offset + 1];
+            nb = data[offset + 2];
+            if (isBackgroundOrGrid(nr, ng, nb) || isInk(nr, ng, nb)) {
+              visited[index] = 1;
+              continue;
+            }
+            seed = { r: nr, g: ng, b: nb };
+            stack.length = 0;
+            stack.push(index);
+            visited[index] = 1;
+            var blobPixels = 0;
+            while (stack.length) {
+              var current = stack.pop();
+              blobPixels += 1;
+              cx = current % width;
+              cy = (current - cx) / width;
+              var neighbors = [
+                [cx + 1, cy],
+                [cx - 1, cy],
+                [cx, cy + 1],
+                [cx, cy - 1]
+              ];
+              for (ni = 0; ni < neighbors.length; ni += 1) {
+                nx = neighbors[ni][0];
+                ny = neighbors[ni][1];
+                if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                var nIndex = ny * width + nx;
+                if (visited[nIndex]) continue;
+                var nOffset = nIndex * 4;
+                var sample = {
+                  r: data[nOffset],
+                  g: data[nOffset + 1],
+                  b: data[nOffset + 2]
+                };
+                if (isBackgroundOrGrid(sample.r, sample.g, sample.b) || isInk(sample.r, sample.g, sample.b)) {
+                  continue;
+                }
+                if (colorDistance(seed, sample) > 6400) continue;
+                visited[nIndex] = 1;
+                stack.push(nIndex);
+              }
+            }
+            if (blobPixels >= 40) found += 1;
+          }
+        }
+        return found;
+      }
+
+      function wordsForCount(n) {
+        var ones = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+        var teens = ["ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+        var tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+        if (n < 1) return "";
+        if (n < 10) return ones[n];
+        if (n < 20) return teens[n - 10];
+        if (n < 100) {
+          var tenWord = tens[Math.floor(n / 10)];
+          var oneWord = ones[n % 10];
+          return oneWord ? tenWord + "-" + oneWord : tenWord;
+        }
+        if (n < 1000) {
+          var hundred = ones[Math.floor(n / 100)] + " hundred";
+          var rest = n % 100;
+          return rest ? hundred + " " + wordsForCount(rest) : hundred;
+        }
+        return wordsForCount(Math.floor(n / 1000)) + " thousand" + (n % 1000 ? " " + wordsForCount(n % 1000) : "");
+      }
+
+      function showCensus(drawnCount) {
+        var word = wordsForCount(drawnCount);
+        readout.textContent = word;
+        if (!word) {
+          chain.textContent = "1 can disassembles into no atoms, each a one you can see";
+        } else if (word === "one") {
+          chain.textContent = "1 can disassembles into one atom, each a one you can see";
+        } else {
+          chain.textContent = "1 can disassembles into " + word + " atoms, each a one you can see";
+        }
+      }
+
+      function bounceAndCollide(dt) {
+        var i;
+        var j;
+        for (i = 0; i < atoms.length; i += 1) {
+          var atom = atoms[i];
+          atom.x += atom.vx * dt;
+          atom.y += atom.vy * dt;
+          if (atom.x - atom.r < 0) {
+            atom.x = atom.r;
+            atom.vx = Math.abs(atom.vx);
+          } else if (atom.x + atom.r > width) {
+            atom.x = width - atom.r;
+            atom.vx = -Math.abs(atom.vx);
+          }
+          if (atom.y - atom.r < 0) {
+            atom.y = atom.r;
+            atom.vy = Math.abs(atom.vy);
+          } else if (atom.y + atom.r > height) {
+            atom.y = height - atom.r;
+            atom.vy = -Math.abs(atom.vy);
+          }
+        }
+        for (i = 0; i < atoms.length; i += 1) {
+          for (j = i + 1; j < atoms.length; j += 1) {
+            var a = atoms[i];
+            var b = atoms[j];
+            var dx = b.x - a.x;
+            var dy = b.y - a.y;
+            var dist = Math.sqrt(dx * dx + dy * dy) || 0.0001;
+            var min = a.r + b.r;
+            if (dist >= min) continue;
+            var nx = dx / dist;
+            var ny = dy / dist;
+            var overlap = (min - dist) / 2;
+            a.x -= nx * overlap;
+            a.y -= ny * overlap;
+            b.x += nx * overlap;
+            b.y += ny * overlap;
+            var rvx = b.vx - a.vx;
+            var rvy = b.vy - a.vy;
+            var closing = rvx * nx + rvy * ny;
+            if (closing > 0) continue;
+            a.vx += closing * nx;
+            a.vy += closing * ny;
+            b.vx -= closing * nx;
+            b.vy -= closing * ny;
+          }
+        }
+      }
+
+      function frame(now) {
+        if (!frame.last) frame.last = now;
+        var dt = Math.min(0.032, (now - frame.last) / 1000);
+        frame.last = now;
+        bounceAndCollide(dt);
+        drawGrid();
+        drawAtoms();
+        showCensus(countDrawnAtomsByEye());
+        requestAnimationFrame(frame);
+      }
+
+      function canvasPoint(event) {
+        var rect = canvas.getBoundingClientRect();
+        return {
+          x: (event.clientX - rect.left) * (width / rect.width),
+          y: (event.clientY - rect.top) * (height / rect.height)
+        };
+      }
+
+      canvas.addEventListener("click", function (event) {
+        var point = canvasPoint(event);
+        var hit = atomAt(point.x, point.y);
+        if (hit) removeAtom(hit);
+        else addAtomAt(point.x, point.y);
+      });
+
+      document.getElementById("plus").addEventListener("click", function () {
+        addAtomAt(width / 2, height / 2);
+      });
+
+      document.getElementById("minus").addEventListener("click", function () {
+        removeOneAtom();
+      });
+
+      document.getElementById("reset").addEventListener("click", function () {
+        restoreCan();
+      });
+
+      restoreCan();
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
